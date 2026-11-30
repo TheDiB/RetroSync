@@ -9,8 +9,11 @@ import sys
 from pathlib import Path, PurePosixPath
 
 
-def build_runtime_command(argv, *, retroarch_dir, runtime_script):
+def build_runtime_command(argv, *, retroarch_dir, runtime_script, lock_device, lock_inode):
     """Pure transformation of the supported Steam argv; no filesystem access."""
+    if (type(lock_device) is not int or lock_device < 0
+            or type(lock_inode) is not int or lock_inode <= 0):
+        raise ValueError("Invalid lock identity")
     directory = PurePosixPath(retroarch_dir)
     script = PurePosixPath(runtime_script)
     if (not directory.is_absolute() or not script.is_absolute()
@@ -31,7 +34,8 @@ def build_runtime_command(argv, *, retroarch_dir, runtime_script):
     ]
     if list(argv) != expected:
         raise ValueError("Unsupported Steam launch structure")
-    return expected[:-1] + [str(script)]
+    return expected[:-1] + [str(script), "--lock-device", str(lock_device),
+                            "--lock-inode", str(lock_inode)]
 
 
 def _private_owned(path, *, directory=False, executable=False):
@@ -42,6 +46,7 @@ def _private_owned(path, *, directory=False, executable=False):
             or (not directory and info.st_nlink != 1)
             or (executable and not info.st_mode & stat.S_IXUSR)):
         raise ValueError("Unsafe fixture path")
+    return info
 
 
 def main(argv=None):
@@ -56,9 +61,12 @@ def main(argv=None):
         _private_owned(root, directory=True)
         script = root / "steamdeck_runtime.sh"
         _private_owned(script, executable=True)
-        _private_owned(root / "retrosync.lock")
+        lock_info = _private_owned(root / "retrosync.lock")
+        if stat.S_IMODE(lock_info.st_mode) != 0o600:
+            raise ValueError("Expected lock mode 600")
         command = build_runtime_command(
-            args[2:], retroarch_dir=os.getcwd(), runtime_script=str(script))
+            args[2:], retroarch_dir=os.getcwd(), runtime_script=str(script),
+            lock_device=lock_info.st_dev, lock_inode=lock_info.st_ino)
         os.execv(command[0], command)
     except (OSError, ValueError, TypeError, RuntimeError) as exc:
         print(f"RetroSync launcher blocked: {exc}", file=sys.stderr)
