@@ -8,7 +8,16 @@ blocked() {
     exit 125
 }
 
-[ "$#" -eq 0 ] || blocked "Unexpected arguments"
+[ "$#" -eq 4 ] || blocked "Unexpected arguments"
+[ "$1" = "--lock-device" ] && [ "$3" = "--lock-inode" ] ||
+    blocked "Unexpected arguments"
+case "$2" in
+    ''|*[!0123456789]*|0[0123456789]*) blocked "Invalid lock device" ;;
+esac
+case "$4" in
+    ''|*[!0123456789]*|0*) blocked "Invalid lock inode" ;;
+esac
+expected_identity="$2:$4"
 case "$0" in
     /*/steamdeck_runtime.sh) root=${0%/*} ;;
     *) blocked "Expected absolute launcher path" ;;
@@ -37,6 +46,8 @@ lock="$root/retrosync.lock"
     blocked "Unsafe lock metadata"
 identity=$(stat -c '%d:%i' -- "$lock") ||
     blocked "Cannot identify lock"
+[ "$identity" = "$expected_identity" ] ||
+    blocked "Host lock identity mismatch"
 
 # Read-only open: Linux flock supports exclusive locks on local files
 # opened read-only. The trusted directory must not be mutated concurrently.
@@ -62,4 +73,4 @@ identity=$(stat -c '%d:%i' -- "$lock") ||
         blocked "Lock path changed after acquisition"
     export LD_LIBRARY_PATH="${LD_LIBRARY_PATH-}:$(pwd)"
     exec ./retroarch
-) 
+)
