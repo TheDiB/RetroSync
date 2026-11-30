@@ -8,7 +8,12 @@ blocked() {
     exit 125
 }
 
-[ "$#" -eq 4 ] || blocked "Unexpected arguments"
+case "$#" in
+    4) fixture_config=false ;;
+    5) [ "$5" = "--fixture-config" ] || blocked "Unexpected arguments"
+       fixture_config=true ;;
+    *) blocked "Unexpected arguments" ;;
+esac
 [ "$1" = "--lock-device" ] && [ "$3" = "--lock-inode" ] ||
     blocked "Unexpected arguments"
 case "$2" in
@@ -72,5 +77,15 @@ identity=$(stat -c '%d:%i' -- "$lock") ||
         [ "$(stat -c '%d:%i' -- "$lock")" = "$identity" ] ||
         blocked "Lock path changed after acquisition"
     export LD_LIBRARY_PATH="${LD_LIBRARY_PATH-}:$(pwd)"
+    if [ "$fixture_config" = true ]; then
+        for config in "$root/retroarch.base.cfg" "$root/retroarch.test.cfg"; do
+            [ -f "$config" ] && [ ! -L "$config" ] &&
+                [ -r "$config" ] || blocked "Invalid fixture configuration"
+            [ "$(stat -c '%u:%a:%h' -- "$config")" = "$uid:600:1" ] ||
+                blocked "Unsafe fixture configuration metadata"
+        done
+        exec ./retroarch --config "$root/retroarch.base.cfg" \
+            --appendconfig "$root/retroarch.test.cfg"
+    fi
     exec ./retroarch
 )
