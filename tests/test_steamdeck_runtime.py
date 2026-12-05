@@ -288,3 +288,50 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(result.stdout, "")
         self.assertIn("RetroSync runtime blocked: Cannot open lock", result.stderr)
         self.assertFalse(self.lock.exists())
+
+    def test_descendant_retains_lock_after_parent_death(self):
+        # The runtime execs this fake emulator. Its forked child inherits
+        # FD 3 and the output pipe, which provides a bounded readiness signal.
+        self.fake.write_text(
+            "#!" + sys.executable + "\n"
+            "import json, os, sys\n"
+            "pid = os.fork()\n"
+            "if pid == 0:\n"
+            "    info = os.fstat(3)\n"
+            "    print(json.dumps({'pid': os.getpid(), 'parent': os.getppid(), "
+            "'device': info.st_dev, 'inode': info.st_ino}), flush=True)\n"
+            "    sys.stdin.read()\n"
+            "    os.close(3)\n"
+            "    print('RELEASED', flush=True)\n"
+            "    os._exit(0)\n"
+            "os.waitpid(pid, 0)\n",
+            encoding="utf-8")
+        parent = subprocess.Popen(
+            self.command(), cwd=self.cwd, env=self.env,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, text=True, start_new_session=True)
+
+        def cleanup():
+            # The group may still contain the descendant after parent.wait().
+            try:
+                os.killpg(parent.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            parent.communicate(timeout=10)
+
+        self.addCleanup(cleanup)
+        ready, _, _ = self.select.select([parent.stdout], [], [], 10)
+        self.assertTrue(ready, "Descendant did not report readiness")
+        report = json.loads(parent.stdout.readline())
+        self.assertEqual(report["parent"], parent.pid)
+        self.assertEqual(report["device"], self.identity.st_dev)
+        self.assertEqual(report["inode"], self.identity.st_ino)
+        self.assertNotEqual(report["pid"], parent.pid)
+        self.check_contention()
+        parent.kill()
+        self.assertEqual(parent.wait(timeout=10), -signal.SIGKILL)
+        # Parent is reaped, but the descendant still holds the same FD.
+        self.check_contention()
+        stdout, stderr = parent.communicate(timeout=10)
+        self.assertEqual(stdout.strip(), "RELEASED", stderr)
+        self.assert_available()
