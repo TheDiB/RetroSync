@@ -68,7 +68,9 @@ def main(argv=None):
         root = Path(args[0])
         if not root.is_absolute() or root.resolve(strict=True) != root:
             raise ValueError("Expected canonical fixture directory")
-        _private_owned(root, directory=True)
+        root_info = _private_owned(root, directory=True)
+        if stat.S_IMODE(root_info.st_mode) != 0o700:
+            raise ValueError("Expected fixture directory mode 700")
         script = root / "steamdeck_runtime.sh"
         _private_owned(script, executable=True)
         lock_info = _private_owned(root / "retrosync.lock")
