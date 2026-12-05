@@ -56,10 +56,9 @@ identity=$(stat -c '%d:%i' -- "$lock") ||
 
 # Read-only open: Linux flock supports exclusive locks on local files
 # opened read-only. The trusted directory must not be mutated concurrently.
-# A failed exec redirection can terminate a POSIX shell; isolate the open
-# and launch in a subshell, with the outer shell replaced by no writer.
-(
-    exec 3< "$lock" || exit 125
+# Redirect a function call rather than the special builtin exec.
+# On success exec replaces the shell, so emulator exit codes are untouched.
+run_locked() {
     fd="/proc/self/fd/3"
     [ -f "$fd" ] || blocked "Invalid lock descriptor"
     [ "$(stat -L -c '%u:%a:%h' -- "$fd")" = "$uid:600:1" ] ||
@@ -76,7 +75,9 @@ identity=$(stat -c '%d:%i' -- "$lock") ||
     [ ! -L "$lock" ] &&
         [ "$(stat -c '%d:%i' -- "$lock")" = "$identity" ] ||
         blocked "Lock path changed after acquisition"
-    export LD_LIBRARY_PATH="${LD_LIBRARY_PATH-}:$(pwd)"
+    current_dir=$(pwd) || blocked "Cannot identify working directory"
+    export LD_LIBRARY_PATH="${LD_LIBRARY_PATH-}:$current_dir" ||
+        blocked "Cannot configure library path"
     if [ "$fixture_config" = true ]; then
         for config in "$root/retroarch.base.cfg" "$root/retroarch.test.cfg"; do
             [ -f "$config" ] && [ ! -L "$config" ] &&
@@ -88,4 +89,7 @@ identity=$(stat -c '%d:%i' -- "$lock") ||
             --appendconfig "$root/retroarch.test.cfg"
     fi
     exec ./retroarch
-)
+    blocked "Cannot execute RetroArch"
+}
+
+run_locked 3< "$lock" || blocked "Cannot open lock"
