@@ -258,3 +258,33 @@ class RuntimeTests(unittest.TestCase):
                     self.assert_blocked(self.args + ["--fixture-config"])
                     self.assert_available()
                     path.chmod(0o600)
+
+    def test_lock_disappears_before_open(self):
+        # Inject a deterministic failure after the final pre-open stat.
+        # Only the temporary fixture lock is removed.
+        stat_path = shutil.which("stat")
+        self.assertIsNotNone(stat_path)
+        shim_dir = self.root / "bin"
+        shim_dir.mkdir()
+        shim = shim_dir / "stat"
+        shim.write_text(
+            "#!" + sys.executable + "\n"
+            "import os, subprocess, sys\n"
+            "args = sys.argv[1:]\n"
+            "result = subprocess.run([os.environ['TEST_REAL_STAT'], *args], "
+            "capture_output=True)\n"
+            "if result.returncode == 0 and args == "
+            "['-c', '%d:%i', '--', os.environ['TEST_LOCK']]:\n"
+            "    os.unlink(os.environ['TEST_LOCK'])\n"
+            "sys.stdout.buffer.write(result.stdout)\n"
+            "sys.stderr.buffer.write(result.stderr)\n"
+            "sys.exit(result.returncode)\n",
+            encoding="utf-8")
+        shim.chmod(0o700)
+        env = dict(self.env, PATH=str(shim_dir) + os.pathsep + os.environ["PATH"],
+                   TEST_REAL_STAT=stat_path, TEST_LOCK=str(self.lock))
+        result = self.run_runtime(env=env)
+        self.assertEqual(result.returncode, 125, result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("RetroSync runtime blocked: Cannot open lock", result.stderr)
+        self.assertFalse(self.lock.exists())
