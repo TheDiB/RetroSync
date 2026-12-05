@@ -245,3 +245,13 @@ class LauncherTests(unittest.TestCase):
     def test_wrong_owner(self):
         with patch("steamdeck_launcher.os.getuid", return_value=os.getuid() + 1):
             self.assert_blocked()
+
+    def test_exact_root_mode(self):
+        for mode in (0o500, 0o600, 0o710, 0o1700):
+            with self.subTest(mode=oct(mode)):
+                self.root.chmod(mode)
+                try:
+                    self.assert_blocked()
+                finally:
+                    self.root.chmod(0o700)
+        self.check_launch(False)
